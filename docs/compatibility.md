@@ -706,7 +706,7 @@ restarts it in automatic mode.
 
 ## Production trial runs
 
-The production trial on a shared Ultra.cc host (Sonarr 4.0.20.3014, Radarr
+The production trial on a shared seedbox (Sonarr 4.0.20.3014, Radarr
 6.4.4.10685, Transmission 4.0.5 (a6fe2a64aa), started 2026-11-20) needed
 released-instance evidence for Transmission 4.0.5. Its tarball's SHA-256
 matched the GitHub release, Ubuntu's `transmission_4.0.5-1build5.dsc` and

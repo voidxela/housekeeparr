@@ -57,11 +57,11 @@ workspace volume for fixture runs and keep runs serial. Run
 
 ## Production trial (2026-11-20, running)
 
-Housekeeparr runs in automatic mode on the user's Ultra.cc host "eclipse"
-(see STATUS.md, "Production trial", and AGENTS.md in `~/eclipse`). It is
-installed in `~/.apps/housekeeparr` as a user systemd service, and the web
+Housekeeparr runs in automatic mode on a shared seedbox
+(see STATUS.md, "Production trial", and the deployment handoff). It is
+installed in a private application directory as a user systemd service, and the web
 interface is behind the account's nginx at `/housekeeparr/`. The deployed
-binary is `30ab743` (built-in limits after the blocking-rule audit in STATUS.md), and the previous one is kept as `bin/housekeeparr.prev`.
+binary is `30ab743` (built-in limits after the blocking-rule audit in STATUS.md), and the previous one is kept as a backup binary.
 `trial/coverage.py` snapshots coverage against the baseline taken when the
 trial started (917/1330 files, 413 missing). The open feature proposal is
 `docs/proposals/feature-expansion-2026-11.md`.

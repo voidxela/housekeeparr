@@ -12,10 +12,10 @@ implemented.
 
 ## Production trial — started 2026-11-20
 
-Housekeeparr runs on the user's shared Ultra.cc host "eclipse" (Debian
+Housekeeparr runs on a shared seedbox (Debian
 13, x86_64): Sonarr 4.0.20.3014, Radarr 6.4.4.10685 and Transmission 4.0.5
 (a6fe2a64aa), with Lidarr, Prowlarr and Jellyfin alongside. It is
-installed in `~/.apps/housekeeparr`.
+installed in a private application directory.
 
 - The static binary runs as a user systemd service with `Restart=on-failure`,
   `Nice=10` and idle I/O priority.
@@ -88,7 +88,7 @@ downloads stalled. Recovery continued through the exemption for swarms
 whose connected peers lack the missing pieces, and through the spaced probe.
 
 Coverage gains are limited by the sources. Sonarr took 32 of its 35
-replacement grabs from 1337x and 3 from EZTV, the same public sources
+replacement grabs from Public source A and 3 from Public source B, the same public sources
 whose earlier grabs died. At the checkpoint, 29 of the replacements had no
 metadata yet. Each recovery blocklists the dead release, so these cycles
 work through the release list, but they cannot find a healthy copy that

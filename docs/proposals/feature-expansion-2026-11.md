@@ -5,11 +5,11 @@ It extends [SPEC.md](../SPEC.md) only where a decision below is accepted.
 
 ## Where this comes from
 
-Housekeeparr has run on a real shared seedbox (Ultra.cc host "eclipse")
+Housekeeparr has run on a real shared seedbox
 since 2026-11-20. That host runs Sonarr 4.0.20, Radarr 6.4.4, Lidarr 3.1.6,
 Prowlarr 2.7.0 and Transmission 4.0.5, with about 590 torrents, 1,330
 monitored aired episodes and 413 missing. The earlier maintenance notes for
-the same host (2026-11-15 review, 2026-11-17 Naruto investigation) record
+the same host (2026-11-15 review, 2026-11-17 Series B investigation) record
 the problems an operator fixed by hand before Housekeeparr existed there.
 Each proposal below cites the evidence that motivates it and says what
 Housekeeparr does today.
@@ -18,13 +18,13 @@ The trial itself is summarised in the last section.
 
 ## Summary
 
-| # | Area | Evidence on eclipse | Today | Proposal | Priority |
+| # | Area | Evidence on the trial host | Today | Proposal | Priority |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Release-source reliability | 1337x: 309 grabs, 24% imported; TorrentLeech: 353 grabs, 100% | Not visible | Per-indexer and per-group outcome scorecard with findings | High, v1.x |
-| 2 | Coverage view | 917/1330 episodes; Beat Bobby Flay 205/545 | Missing list only | Per-series coverage with why each gap persists | High, v1.x |
+| 1 | Release-source reliability | Public source A: 309 grabs, 24% imported; Private source C: 353 grabs, 100% | Not visible | Per-indexer and per-group outcome scorecard with findings | High, v1.x |
+| 2 | Coverage view | 917/1330 episodes; Series A 205/545 | Missing list only | Per-series coverage with why each gap persists | High, v1.x |
 | 3 | Lidarr | 6 dead music torrents, 7 queue items (1 import failed), 55 missing albums | Unmanaged; skews the correlated hold | Lidarr observation, then recovery | High, post-v1 first |
 | 4 | Import pipeline stalls | 31 archived downloads waited for extraction; a complete torrent stopped by a tracker error blocked 220 queue rows | Generic import findings | Specific diagnoses for extraction, samples and completed-but-errored torrents | Medium |
-| 5 | Series configuration that defeats search | Naruto searched S01 for every season; Slime S02 missing 16 episodes | Repeated missing searches, no cause | Numbering and series-type audit findings | Medium |
+| 5 | Series configuration that defeats search | Series B searched S01 for every season; Series C S02 missing 16 episodes | Repeated missing searches, no cause | Numbering and series-type audit findings | Medium |
 | 6 | Retained transfer lifecycle | ~120 dead torrents removed by hand on 11-17; 50 no-payload magnets now | Retained and counted, never cleaned | Opt-in registration cleanup after a verified replacement | Medium, controlled remediation |
 | 7 | Client and tracker compatibility | Tracker answered "blacklisted client, update or change client" to Transmission 4.0.5 | Client-error finding | Tracker-rejects-client diagnosis with upgrade guidance | Medium |
 | 8 | Version-line watch | Radarr 7.0.3 offered as an update | Health warning only | Warn before an update leaves the tested lines; pin new majors | Medium |
@@ -33,10 +33,10 @@ The trial itself is summarised in the last section.
 
 ## 1. Release-source reliability
 
-**Problem.** Over six days of Sonarr history, 309 grabs from 1337x produced
+**Problem.** Over six days of Sonarr history, 309 grabs from Public source A produced
 73 imports (24%); 147 failed and 89 were still dead in the queue. 353 grabs
-from TorrentLeech produced 352 imports. One missing-episode search on
-2026-11-18 grabbed 91 Beat Bobby Flay releases from 1337x and EZTV mirrors;
+from Private source C produced 352 imports. One missing-episode search on
+2026-11-18 grabbed 91 Series A releases from Public source A and Public source B mirrors;
 none completed in 46 hours, and half never obtained metadata. Recovery
 fixes each grab after the fact, but the manager will keep choosing the
 same kind of release.
@@ -53,7 +53,7 @@ same kind of release.
   with tags. Housekeeparr never edits indexer settings itself.
 - Show the scorecard on a "Sources" page and in `housekeeparr sources`.
 - Feed the scorecard into recovery explanations ("this is the 40th dead
-  grab from 1337x this week").
+  grab from Public source A this week").
 
 **Why first.** It turns repeated recoveries into one fix at the source and
 needs only reads Housekeeparr already performs (history paging exists).
@@ -89,7 +89,7 @@ own content identity rather than mapping them onto episodes.
 
 **Problem.** Before Unpackerr was installed, 31 completed downloads waited
 indefinitely because they contained RAR archives and Transmission's
-completion hook pointed at a missing script. The Naruto season torrent was
+completion hook pointed at a missing script. The Series B season torrent was
 complete but stopped by a tracker error, so Sonarr kept 220 episode rows
 "downloading". Housekeeparr's import findings report the manager's status
 messages but not these causes.
@@ -108,10 +108,9 @@ messages but not these causes.
 
 ## 5. Series configuration that defeats search
 
-**Problem.** Naruto used scene numbering as a standard series. TheXEM
+**Problem.** Series B used scene numbering as a standard series. TheXEM
 mapped all 220 episodes to scene season 1, so every season search queried
-S01, and an S01 pack was associated with all 220 episodes. "That Time I Got
-Reincarnated as a Slime" had the same configuration and 16 episodes
+S01, and an S01 pack was associated with all 220 episodes. "Series C" had the same configuration and 16 episodes
 missing. Proactive searches would repeat, find nothing useful, and back off
 without naming the cause.
 
@@ -128,7 +127,7 @@ settings.
 ## 6. Retained transfer lifecycle
 
 **Problem.** Recovery keeps every failed grab's torrent and data (v1
-preserves content). On eclipse that means about 50 no-payload magnets and
+preserves content). On the trial host that means about 50 no-payload magnets and
 about 40 partial dead downloads join the retained set at once. On
 2026-11-17 the operator removed about 120 such torrents by hand. The
 retained ceiling stops recovery once it is reached, so without cleanup
@@ -199,7 +198,7 @@ findings when retained data plus active downloads approach it.
 In three hours of automatic operation, Housekeeparr dispatched 41 actions
 (34 no-progress recoveries, 2 metadata recoveries, 5 missing searches), and
 all of them were verified with no failures. Sonarr then grabbed 35
-replacements: 32 from 1337x and 3 from EZTV. At the checkpoint, 29 of them
+replacements: 32 from Public source A and 3 from Public source B. At the checkpoint, 29 of them
 had no metadata, so coverage rose by only 2 files. Recovery is doing its
 job, but the manager keeps choosing from sources that rarely work. That is
 the strongest evidence for area 1.
