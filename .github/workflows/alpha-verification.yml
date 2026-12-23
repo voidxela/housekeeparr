@@ -1,0 +1,69 @@
+name: Alpha release verification
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            checksum: 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            checksum: 3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and install pinned Go
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHA256: ${{ matrix.checksum }}
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostics
+          (
+            curl -fsSL --retry 3 "https://go.dev/dl/go1.27.4.linux-${ARCH}.tar.gz" -o "$RUNNER_TEMP/go.tar.gz"
+            printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/go.tar.gz" | sha256sum -c
+            tar -xzf "$RUNNER_TEMP/go.tar.gz" -C "$RUNNER_TEMP"
+            printf '%s\n' "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          ) 2>&1 | tee diagnostics/toolchain.log
+      - name: Build, vet, format and test
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          (
+            go version
+            go mod verify
+            test -z "$(gofmt -l .)"
+            go build -mod=readonly ./...
+            go vet -mod=readonly ./...
+            go test -mod=readonly -count=1 ./...
+          ) 2>&1 | tee diagnostics/quality.log
+      - name: Race tests on amd64
+        if: matrix.arch == 'amd64'
+        run: |
+          set -euo pipefail
+          go test -mod=readonly -race -count=1 ./... 2>&1 | tee diagnostics/race.log
+      - name: Native static build, smoke test and checksums
+        run: |
+          set -euo pipefail
+          scripts/verify-alpha.sh v0.1.0-alpha.1 2>&1 | tee diagnostics/package.log
+          cat dist/*.sha256 | tee diagnostics/checksums.txt
+      - name: Retain verification diagnostics (not release binaries)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpha-diagnostics-${{ matrix.arch }}
+          path: diagnostics/
+          retention-days: 14
+          if-no-files-found: warn

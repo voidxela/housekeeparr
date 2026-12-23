@@ -1,0 +1,62 @@
+{{define "content"}}{{$csrf := .CSRF}}{{with .Page}}
+<h1>Activity</h1>
+<div class="banner banner-info"><span class="glyph" aria-hidden="true">●</span> <span>{{.Note}}</span></div>
+{{with .Journal.RestoreHold}}<div class="banner banner-warn" role="alert"><span class="glyph" aria-hidden="true">!</span> <span><strong>Writes are held.</strong> {{.Reason}} Check the managers and clients, then run <code>housekeeparr restore-ack --confirm</code>.</span></div>{{end}}
+<section class="card" aria-labelledby="h-actions">
+  <h2 id="h-actions">Actions</h2>
+  {{if .Actions}}<table class="table compact"><thead><tr><th scope="col">#</th><th scope="col">State</th><th scope="col">Workflow</th><th scope="col">Origin</th><th scope="col">Created</th><th scope="col">Steps</th><th scope="col">Explanation</th></tr></thead><tbody>
+  {{range .Actions}}<tr><td>{{.ID}}</td><td><span class="pill">{{.State}}</span>{{if .ReviewRequired}} <strong>review required</strong>{{end}}</td><td>{{.Workflow}}</td><td>{{.Origin}}</td><td>{{clock .CreatedAt}}</td>
+  <td><ol class="plain small">{{range .Steps}}<li>{{.Op}}: {{.State}}{{if .Error}} — {{.Error}}{{end}}</li>{{end}}</ol></td><td>{{.Explanation}}{{$o := index $.Page.Outcomes .ID}}{{if $o.State}}{{if and $o.Search.State (ne $o.Search.State "not_tracked")}}<div class="small"><strong>Replacement search:</strong> {{searchLabel $o.Search.State}}{{with $o.Search.Note}} — {{.}}{{end}}</div>{{end}}<div class="small"><strong>Replacement grab:</strong> {{$o.State}}{{with $o.Note}} — {{.}}{{end}}</div>{{end}}</td></tr>{{end}}
+  </tbody></table>
+  {{else}}{{template "empty" "No actions have been journaled."}}{{end}}
+</section>
+<section class="card" aria-labelledby="h-attempts">
+  <h2 id="h-attempts">Recovery attempts by content</h2>
+  <p>Each episode or movie may be recovered {{.Limits.ContentAttempts}} times {{if .Limits.ContentAttemptWindow}}within any rolling {{human .Limits.ContentAttemptWindow}} (<code>content_attempt_window</code>); an exhausted allowance returns by itself as attempts age out, and a reset makes it return now{{else}}until someone reviews it (<code>content_attempt_window = "0s"</code>); an exhausted allowance needs a reset{{end}} (<code>content_attempts</code>, from {{.Limits.From "content_attempts"}}). Refused or unsent actions are not counted. While the allowance is used up, the finding stays open and automation leaves it alone; that does not mean no release exists. A reset sends nothing.</p>
+  {{with .Attempts}}{{if .Summaries}}<table class="table compact"><thead><tr><th scope="col">Content</th><th scope="col">Attempts</th><th scope="col">Latest</th><th scope="col">Last reset</th><th scope="col">Reset</th></tr></thead><tbody>
+  {{range .Summaries}}<tr><td><code>{{.Ref}}</code></td><td>{{.Used}} of {{.Limit}}{{if .NeedsReview}} <strong>needs review</strong>{{else if .Exhausted}} <strong>deferred</strong>{{with .NextAt}} until {{clock .}}{{end}}{{end}}</td><td>{{clock .LastAt}}</td><td>{{with .LastReset}}{{clock .At}} <span class="muted small">{{.Actor}}: {{.Note}}</span>{{else}}never{{end}}</td>
+  <td><form method="post" action="{{base}}/attempts/reset"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="ref" value="{{.Ref}}">
+  <label class="small">What you reviewed <input type="text" name="note" required maxlength="500"></label>
+  <label class="small"><input type="checkbox" name="confirm" value="yes" required> I reviewed why earlier replacements did not resolve it</label>
+  <button type="submit" class="secondary">Reset attempts</button></form></td></tr>{{end}}
+  </tbody></table>{{if gt .Total (len .Summaries)}}<p class="muted small">Showing {{len .Summaries}} of {{.Total}} content items with counted attempts; <code>housekeeparr attempts --summary</code> lists them all.</p>{{end}}
+  {{else}}{{template "empty" "No recovery attempts are counted for any content."}}{{end}}{{end}}
+</section>
+<section class="card" aria-labelledby="h-ret">
+  <h2 id="h-ret">Retained transfers</h2>
+  <p>{{sub .RetainedUsage.Count .RetainedUsage.NoPayload}}{{if .Limits.RetainedTransfers}} of {{.Limits.RetainedTransfers}}{{end}} retained with a payload{{if .RetainedUsage.Running}}, {{.RetainedUsage.Running}} left running{{end}}{{if .RetainedUsage.UnknownSize}}, {{.RetainedUsage.UnknownSize}} of unknown size{{end}}{{if .RetainedUsage.NoPayload}}; {{.RetainedUsage.NoPayload}} more stopped before metadata (no payload, not counted against any ceiling){{end}}. Recovery failed their grabs and kept them, with their data, in the client: stopped, or left running (a private torrent under <code>private_recovery = "keep_running"</code>, which keeps downloading and seeding). At a configured ceiling no new replacement is requested. Housekeeparr never deletes them: remove them in the client when you no longer need the partial data, and they are released at the next poll. Sizes are logical estimates, not disk use.</p>
+  {{if .Retained}}<table class="table compact"><thead><tr><th scope="col">Retained</th><th scope="col">Client</th><th scope="col">Transfer</th><th scope="col">Content</th><th scope="col">Left</th><th scope="col">Action</th></tr></thead><tbody>
+  {{range .Retained}}<tr><td>{{clock .RetainedAt}}</td><td>{{.ClientID}}</td><td>{{if .Name}}{{.Name}}{{else}}<code>{{.NativeID}}</code>{{end}}</td><td>{{if .Content}}<code>{{.ManagerID}}|{{.Content}}</code>{{end}}</td><td>{{.Disposition}}</td><td>#{{.IntentID}}</td></tr>{{end}}
+  </tbody></table>{{end}}
+</section>
+<section class="card" aria-labelledby="h-missing">
+  <h2 id="h-missing">Proactive searches</h2>
+  {{if .SearchEnabled}}<p class="muted small">Missing content is read hourly from each manager. Housekeeparr searches one item at a time for monitored, available content nothing is downloading, at least 15 minutes apart and within the acquisition budgets; an item still missing afterwards waits a day, then longer. An accepted search does not mean a release was found or grabbed.</p>{{else}}<p class="muted small">Proactive searches are not enabled in any scope (<code>missing_search</code>).</p>{{end}}
+  {{if .Missing}}<table class="table compact"><thead><tr><th scope="col">Content</th><th scope="col">Available</th><th scope="col">Searches</th><th scope="col">Next</th><th scope="col">State</th></tr></thead><tbody>
+  {{range .Missing}}<tr><td>{{.Title}} <span class="muted small"><code>{{.ManagerID}}|{{.ContentKey}}</code></span></td><td>{{if .Available}}{{if deref .Available}}yes{{else}}not yet{{end}}{{else}}unknown{{end}}</td><td>{{.Searches}}{{if .LastSearchAt}} (last {{clockp .LastSearchAt}}){{end}}</td><td>{{clockp .NextSearchAt}}</td><td>{{.State}}{{if .Note}} <span class="muted small">{{.Note}}</span>{{end}}</td></tr>{{end}}
+  </tbody></table>{{end}}
+</section>
+<section class="card" aria-labelledby="h-notify">
+  <h2 id="h-notify">Notifications</h2>
+  {{if .NotifyTargets}}<p class="muted small">{{.NotifyTargets}} target(s) configured. Each target has an hourly request limit. Failed deliveries can retry for up to {{.NotifyMaxAttempts}} attempts within {{.NotifyMaxAge}}.</p>{{else}}<p class="muted small">No notification targets are configured (<code>[[notify]]</code>).</p>{{end}}
+  {{if .Notifications}}<table class="table compact"><thead><tr><th scope="col">Queued</th><th scope="col">Target</th><th scope="col">Event</th><th scope="col">Delivery</th></tr></thead><tbody>
+  {{range .Notifications}}<tr><td>{{clock .CreatedAt}}</td><td>{{.Target}}</td><td>{{if .FindingID}}<a href="{{base}}/findings/{{.FindingID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="muted small">{{.Kind}}, {{.Severity}}</span></td><td>{{if .SentAt}}sent {{clockp .SentAt}}{{else if .DroppedAt}}dropped: {{.LastError}}{{else}}pending ({{.Attempts}} attempts){{if .LastError}}; last: {{.LastError}}{{end}}{{end}}</td></tr>{{end}}
+  </tbody></table>{{end}}
+</section>
+<section class="card" aria-labelledby="h-ev">
+  <h2 id="h-ev">Finding lifecycle</h2>
+  {{if .Events}}<ol class="timeline">{{range .Events}}<li><time datetime="{{iso .At}}">{{clock .At}}</time> <a href="{{base}}/findings/{{.FindingID}}">#{{.FindingID}}</a> <span class="event event-{{.Kind}}">{{.Kind}}</span> <span class="muted small">{{.Actor}}</span> {{.Detail}}</li>{{end}}</ol>
+  {{else}}{{template "empty" "No finding events yet."}}{{end}}
+</section>
+<section class="card" aria-labelledby="h-audit">
+  <h2 id="h-audit">Audit</h2>
+  {{if .Audit}}<ol class="timeline">{{range .Audit}}<li><time datetime="{{iso .At}}">{{clock .At}}</time> <span class="event">{{.Kind}}</span> <span class="muted small">{{.Actor}}</span> {{.Detail}}</li>{{end}}</ol>
+  {{else}}{{template "empty" "No audit events yet."}}{{end}}
+</section>
+<section class="card" aria-labelledby="h-runs">
+  <h2 id="h-runs">Runs</h2>
+  <table class="table compact"><thead><tr><th scope="col">Started</th><th scope="col">Kind</th><th scope="col">Version</th><th scope="col">Mode</th><th scope="col">Last cycle</th><th scope="col">Ended</th></tr></thead><tbody>
+  {{range .Runs}}<tr><td>{{clock .StartedAt}}</td><td>{{.Kind}}</td><td>{{.Version}}</td><td>{{.Mode}}</td><td>{{clockp .LastCycleFinishedAt}}</td><td>{{if .StoppedAt}}{{clockp .StoppedAt}} <span class="muted small">{{.StopReason}}</span>{{else}}running{{end}}</td></tr>{{end}}
+  </tbody></table>
+</section>
+{{end}}{{end}}

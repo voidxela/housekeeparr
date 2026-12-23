@@ -1,0 +1,363 @@
+# Housekeeparr configuration (schema version 1).
+#
+# Copy to housekeeparr.toml and adjust. Credentials are never written here:
+# use secret references of the form "env:NAME" or "file:/absolute/path".
+version = 1
+
+# "observe" (default) reads and evaluates but never writes to managers or
+# clients. "paused" keeps visibility and stops new automation; deliberate
+# manual actions remain possible. "automatic" lets the worker act after each
+# observation cycle, ONLY for workflows that are separately enabled AND whose
+# hard safety prerequisites hold (including versions in an API line where the
+# workflow passed released-instance tests; see untested_versions below).
+# Each automatic decision is shown on the finding (`housekeeparr finding <id>`).
+mode = "observe"
+
+[automation]
+# Global kill switch: when true, no workflow automation is permitted regardless
+# of mode, rules, or overrides.
+emergency_stop = false
+
+[automation.workflows]
+# Every workflow defaults to false; enabling one never enables another.
+no_progress_recovery = false
+metadata_recovery = false
+preserved_data_failure = false
+partial_pack = false
+missing_search = false
+
+# How no-progress recovery treats a torrent the client reports as private,
+# and one whose privacy it cannot report (as on qBittorrent 4.x), which is
+# treated as private unless unknown_privacy.no_progress_recovery = false
+# (below). It also applies to preserved_data_failure, for a private or
+# unknown-privacy torrent whose tracker rejects it as not registered
+# (unknown_privacy.preserved_data_failure = false leaves the latter alone).
+# Tracker obligations
+# attach to data already downloaded, and a stopped torrent no longer seeds.
+#   "keep_running" (default): fail and blocklist the dead grab in the manager
+#       so it fetches a replacement, and leave the torrent running in the
+#       client. Nothing is stopped; the stuck torrent keeps its active slot
+#       until you stop or remove it yourself.
+#   "stop": also stop the torrent (keeping it and its data), as for public
+#       torrents. Choose this only where your tracker's rules allow it.
+#   "observe": never act on such torrents.
+# Can also be set in a [[rule]] or [[override]] (private_recovery = "...").
+# private_recovery = "keep_running"
+
+# Version support. A workflow writes through any manager or client release
+# in the same API line as a release where it passed released-instance tests
+# (for example every Sonarr 4, Radarr 6, Transmission 4, qBittorrent 4.1+ or
+# 5, Deluge 2, rTorrent 0.9.8+ release). New patch and minor releases need
+# no Housekeeparr update. Each step is verified live, and an unexpected
+# result holds the workflow for review. Versions outside those lines (a new
+# major release, or one older than a line's floor) are observed only, unless
+# this is "act".
+# untested_versions = "observe"
+
+[automation.unknown_privacy]
+# Recovery never acts on a transfer the client reports as private. A magnet
+# that never received its metadata always has unknown privacy: no supported
+# client can read the private flag before metadata arrives, and Sonarr and
+# Radarr do not report indexer privacy. Metadata recovery accepts that by
+# default, as a policy choice: such a torrent reports no payload, so there is
+# nothing to seed, and it is stopped but kept registered; the blocklist only
+# stops the manager grabbing that same release again. Housekeeparr cannot
+# read a tracker's rules: if yours forbid stopping a torrent that never
+# started, set this to false (here, or in a
+# [[rule]] / [[override]] under [rule.unknown_privacy]) to keep a scope
+# observation-only.
+# metadata_recovery = true
+#
+# No-progress recovery treats a torrent of unknown privacy as private, so it
+# follows private_recovery above (by default: blocklist the grab, leave the
+# torrent running). Set this to false to leave such torrents alone instead.
+# no_progress_recovery = true
+#
+# Preserved-data failure handling (a tracker rejecting the torrent as not
+# registered) does the same.
+# preserved_data_failure = true
+#
+# Only these three workflows have this setting; it does not enable a workflow
+# (see [automation.workflows]).
+
+[automation.limits]
+# Bounds on actions that start an acquisition (manual and automatic alike).
+# Every limit that stops or slows an action exists for a stated safety
+# reason that outweighs leaving the collection incomplete; the defaults are
+# sized so a backlog of dead downloads is worked through in about a day.
+#
+# Pacing bounds damage from a systematic misdiagnosis and load on indexers
+# (every replacement is a manager search across them): when it is used up,
+# findings stay open and become eligible again as older actions leave the
+# rolling window. It says nothing about any one item.
+# acquisitions = 100             # all managers, per window
+# manager_acquisitions = 100     # each manager connection, per window
+# acquisition_window = "24h"     # rolling; at most 168h and retention.audit_events
+#
+# Content attempts space repeated replacement of one episode or movie: at
+# most this many recovery attempts per rolling window, after which the
+# finding waits for the window. "0s" instead stops after this many attempts
+# until `housekeeparr attempts reset <manager>|episode:<id> --note "..."`.
+# Exhaustion never means no other release exists.
+# content_attempts = 3
+# content_attempt_window = "24h"
+#
+# At most this many automatic actions per observation cycle, one at a time,
+# each verified before the next.
+# actions_per_cycle = 5
+#
+# Hold automatic recovery on a client when at least this many downloads,
+# making up at least this share of its active downloads, are stalled AND no
+# transfer there (seeding ones included) has a connected peer, a download
+# rate, or recent verified progress: that points to the client's network,
+# VPN or the client itself, where replacing releases would only blocklist
+# healthy ones. Any sign of a working client lifts the hold.
+# correlated_stalls = 3
+# correlated_percent = 50
+#
+# While such a hold is open, one recovery there still passes per interval,
+# so a client whose every transfer is a dead release keeps progressing.
+# "0s" keeps the hold closed instead.
+# correlated_probe_interval = "1h"
+#
+# After a verified recovery, its transfer and content are not acted on again
+# for this long, so the manager's own replacement search and grab settle
+# first. A replacement download still needs its own full diagnosis window.
+# success_cooldown = "1h"
+#
+# Recovery keeps failed transfers, with their data, in the client (it never
+# adds data: the payload was already there). Optional ceilings stop new
+# replacements once reached, until retained transfers are removed in the
+# client (`housekeeparr retained` lists them). Sizes are logical estimates;
+# free space is not measured.
+# retained_transfers = 0         # 0: no count ceiling
+# retained_gib = 0               # 0: no byte ceiling
+
+[state]
+# Small writable directory for the embedded database and lock file.
+# Relative paths resolve against this file's directory. Avoid network
+# filesystems (NFS/SMB) for state.
+dir = "state"
+
+[web]
+session_ttl = "12h"
+sign_in_window = "15m"
+sign_in_failures = 5
+# The interface is optional and binds to loopback by default.
+enabled = true
+listen = "127.0.0.1:8484"
+# Authentication: a password (secret reference) requires signing in
+# (username default "admin"); the read-only /api/v1 also accepts HTTP Basic.
+# Sessions last 12 hours and end when Housekeeparr restarts; five failed
+# sign-ins within 15 minutes pause sign-in.
+# password = "file:/home/me/.config/housekeeparr/web-password"
+#
+# Remote access (a non-loopback listen address, or trusted_proxy = true
+# even on loopback) requires the password and the host names it is reached
+# by; a non-loopback address also needs TLS here (tls_cert/tls_key,
+# absolute paths) or trusted_proxy = true when a reverse proxy terminates
+# TLS.
+# listen = "0.0.0.0:8484"
+# allowed_hosts = ["housekeeparr.example.lan"]
+# tls_cert = "/etc/housekeeparr/cert.pem"
+# tls_key = "/etc/housekeeparr/key.pem"
+# trusted_proxy = false
+# Serve under a path prefix when the proxy shares one host name between
+# applications (for example https://host/housekeeparr/). Applications on
+# one host name share a browser origin; prefer a subdomain where offered
+# (see packaging/README.md).
+# base_path = "/housekeeparr"
+# A proxy must pass the original Host header with its port (nginx:
+# proxy_set_header Host $http_host) and wait at least write_timeout.
+#
+# Listener timeouts. A manual action is answered when it has finished, so
+# write_timeout must be at least six times action_timing.settle.
+# read_header_timeout = "5s"
+# read_timeout = "15s"
+# write_timeout = "2m"
+# idle_timeout = "1m"
+
+[polling]
+interval = "10m"         # transfer sampling interval (proposed default)
+request_timeout = "30s"
+max_concurrency = 4      # connections polled in parallel
+jitter = "30s"           # random delay added to each cycle start
+
+[search]
+spacing = "15m"
+missing_interval = "1h"
+missing_freshness = "2h"
+max_missing_items = 500
+follow_window = "1h"
+initial_backoff = "24h"
+max_backoff = "720h"
+
+# Preview validity and how long to observe an accepted workflow write.
+[action_timing]
+preview_ttl = "5m"
+settle = "15s"
+poll = "1s"
+refusal_window = "24h"
+refusals_to_open = 2
+# After a recovery: follow the manager's own replacement search in its command
+# list for command_follow (attributing it by time, when no baseline was read,
+# with up to command_clock_tolerance of manager clock lag); report a missing
+# replacement grab after no_grab_after; stop tracking after outcome_window.
+command_follow = "1h"
+command_clock_tolerance = "1m"
+no_grab_after = "24h"
+outcome_window = "168h"
+
+# Webhook delivery and batching bounds across all targets.
+[notifications]
+digest_threshold = 5
+max_attempts = 8
+max_age = "24h"
+initial_backoff = "1m"
+max_backoff = "1h"
+request_timeout = "10s"
+
+[retention]
+observations = "168h"                 # detailed transfer observations
+max_observations_per_transfer = 1000
+connection_checks = "168h"
+resolved_findings = "2160h"           # unresolved findings are never pruned
+audit_events = "4320h"
+
+[log]
+level = "info"   # debug, info, warn, error
+format = "text"  # text, json
+
+# Global diagnosis settings. Every value shown is the built-in proposed
+# default; omit a key to inherit it. See docs/SPEC.md section 5.1.
+[policy]
+# new_download_grace = "30m"   # measured from the client's added time when known, else first observation
+# no_progress_window = "90m"   # qualifying observation time required, counted after grace
+# near_complete_ratio = 0.95
+# near_complete_window = "4h"  # replaces no_progress_window at or above near_complete_ratio
+# min_observations = 3
+# max_observation_gap = "20m"  # defaults to 2 × polling interval; larger gaps restart qualification
+# metadata_timeout = "60m"
+# import_settle = "30m"
+# min_progress_bytes = 1       # verified-byte increase that counts as progress
+#
+# When true, no-progress recovery waits for positive evidence across the
+# qualifying window that connected peers lack the wanted pieces. Clients or
+# states without specific availability evidence (unknown availability, or
+# deselected files where client availability covers the whole torrent) then
+# never qualify.
+# require_pieces_unavailable = false
+#
+# How long a tracker's "not registered" rejection must persist, without
+# verified progress, before preserved-data failure handling may act.
+# source_confirm_window = "30m"
+
+# Notifications (optional). Each target is a webhook; its URL is a secret
+# reference because webhook URLs usually embed tokens. Events: a finding
+# opened (several at once become one digest), the resolution of one whose
+# opening was delivered, each automatic action's outcome (notice when it
+# succeeded, error when it needs review), exhausted replacement attempts,
+# and recovery stopped at the retained-data ceiling (once a day). Delivery is rate-limited per target with a
+# persisted hourly count; failed deliveries back off and are dropped after
+# 8 attempts or a day. `housekeeparr notifications` shows what was sent.
+# [[notify]]
+# id = "phone"
+# url = "env:HOUSEKEEPARR_NTFY_URL"   # e.g. an ntfy topic URL
+# format = "text"                     # "json" (structured) or "text" (ntfy-style headers)
+# min_severity = "warning"            # notice, warning, or error
+# max_per_hour = 10
+# link_base = "http://127.0.0.1:8484" # adds a link to the finding
+
+[[sonarr]]
+id = "sonarr"
+name = "Sonarr"
+url = "http://127.0.0.1:8989"          # include any reverse-proxy base path
+api_key = "env:HOUSEKEEPARR_SONARR_API_KEY"
+# Map download client names as configured *inside Sonarr* to Housekeeparr
+# client connection ids. Without a mapping, correlation uses infohash only.
+download_clients = { "qBittorrent" = "qbittorrent" }
+# queue_page_size = 200
+# max_queue_pages = 25
+
+# Radarr uses the same settings as Sonarr.
+# [[radarr]]
+# id = "radarr"
+# name = "Radarr"
+# url = "http://127.0.0.1:7878"
+# api_key = "env:HOUSEKEEPARR_RADARR_API_KEY"
+# download_clients = { "qBittorrent" = "qbittorrent" }
+
+[[qbittorrent]]
+# tracker_read_limit = 25  # also available for rTorrent
+# rTorrent additionally accepts tracker_freshness = "1h".
+id = "qbittorrent"
+name = "qBittorrent"
+url = "http://127.0.0.1:8080"
+username = "admin"
+password = "file:/run/secrets/qbittorrent_password"
+# ca_file = "/etc/ssl/private-ca.pem"   # extra CA; TLS verification is never disabled
+# allow_insecure_http = false           # required for plain HTTP to non-local hosts
+
+# Connection-scoped overrides take precedence over [policy].
+# [qbittorrent.policy]
+# no_progress_window = "3h"
+
+# Scoped rules apply after connection policies, in ascending priority order
+# (higher priority number wins). At least one match field is required; category
+# requires client.
+# [[rule]]
+# name = "slow-private"
+# priority = 10
+# [rule.match]
+# client = "qbittorrent"
+# privacy = "private"
+# [rule.policy]
+# no_progress_window = "6h"
+# [rule.automation]
+# no_progress_recovery = false
+
+# Item-level overrides apply after all matching rules. Set either transfer
+# ("<client-id>|<native-id>") or content ("<manager-id>|episode:<id>" or
+# "<manager-id>|movie:<id>", using the manager's episode or movie ID as shown
+# on the finding page), plus a required reason. A content override or
+# exclusion follows the episode or movie across replacement releases.
+# [[override]]
+# transfer = "qbittorrent|0123456789abcdef0123456789abcdef01234567"
+# reason = "rare release, wait longer before failing"
+# [override.policy]
+# no_progress_window = "24h"
+# [override.automation]
+# no_progress_recovery = false
+
+# Exclusions make one or more workflows (default: all) ineligible for a scope.
+# An exclusion cannot be cancelled by a rule or override.
+# [[exclude]]
+# client = "qbittorrent"
+# category = "keep"
+# workflows = ["no_progress_recovery", "metadata_recovery"]
+# reason = "manually curated category"
+
+# Transmission (legacy RPC; HTTP basic auth is optional).
+# [[transmission]]
+# id = "transmission"
+# name = "Transmission"
+# url = "http://127.0.0.1:9091"
+# rpc_path = "/transmission/rpc"
+# username = "admin"
+# password = "file:/run/secrets/transmission_password"
+
+# Deluge through the deluge-web JSON API. deluge-web must already be
+# connected to the daemon; only the web password is used.
+# [[deluge]]
+# id = "deluge"
+# url = "http://127.0.0.1:8112"
+# password = "file:/run/secrets/deluge_web_password"
+
+# rTorrent through an XML-RPC-over-HTTP gateway (nginx scgi_pass, or
+# ruTorrent's /RPC2). Raw SCGI sockets are not supported.
+# [[rtorrent]]
+# id = "rtorrent"
+# url = "https://seedbox.example.com/rutorrent"
+# rpc_path = "/RPC2"
+# username = "user"
+# password = "file:/run/secrets/rtorrent_password"
