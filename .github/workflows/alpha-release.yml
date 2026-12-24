@@ -1,0 +1,126 @@
+name: Publish approved alpha
+on:
+  push:
+    branches: ['release-publish/v*']
+    paths: ['.github/release-request.json']
+permissions:
+  contents: read
+concurrency:
+  group: alpha-publish-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  request:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.request.outputs.tag }}
+      commit: ${{ steps.request.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate explicit prerelease request
+        id: request
+        run: |
+          set -euo pipefail
+          manifest=.github/release-request.json
+          tag=$(jq -er '.tag | strings' "$manifest")
+          commit=$(jq -er '.commit | strings' "$manifest")
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]
+          [[ $commit =~ ^[a-f0-9]{40}$ ]]
+          [[ $GITHUB_REF == "refs/heads/release-publish/$tag" ]]
+          # Only reviewed commits already in the main branch are releasable.
+          git merge-base --is-ancestor "$commit" origin/main
+          # Never replace an existing tag or release.
+          set +e
+          git ls-remote --exit-code origin "refs/tags/$tag"
+          status=$?
+          set -e
+          [[ $status == 2 ]]
+          mkdir -p request
+          jq -er '.notes | strings | select(length > 0 and length <= 32000)' "$manifest" > request/release-notes.md
+          printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: alpha-request
+          path: request/release-notes.md
+          retention-days: 14
+          if-no-files-found: error
+  qualify:
+    needs: request
+    uses: ./.github/workflows/alpha-verification.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ needs.request.outputs.commit }}
+      version: ${{ needs.request.outputs.tag }}
+      retain_packages: true
+  publish:
+    needs: [request, qualify]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-publish/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # No checkout or project code execution in the write-enabled job.
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.request.outputs.tag }}
+      COMMIT: ${{ needs.request.outputs.commit }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: alpha-release-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: alpha-request
+          path: request
+      - name: Verify exact package set and checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          expected=()
+          for arch in amd64 arm64; do
+            name="housekeeparr-${TAG}-linux-${arch}.tar.gz"
+            expected+=("$name" "$name.sha256")
+            [[ -f "$name" && -f "$name.sha256" ]]
+            [[ $(wc -l < "$name.sha256") == 1 ]]
+            read -r digest filename < "$name.sha256"
+            [[ $digest =~ ^[0-9a-f]{64}$ && $filename == "$name" ]]
+            sha256sum -c "$name.sha256"
+            diff -u <(printf '%s\n' LICENSE housekeeparr housekeeparr.example.toml | sort) <(tar -tzf "$name" | sort)
+          done
+          diff -u <(printf '%s\n' "${expected[@]}" | sort) <(find . -maxdepth 1 -type f -printf '%f\n' | sort)
+      - name: Create draft, verify uploaded bytes, publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A missing tag is the only permissible initial state.
+          set +e
+          git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG"
+          status=$?
+          set -e
+          [[ $status == 2 ]]
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$TAG" <<< "$existing"; then
+            echo "A release already exists for $TAG; refusing to replace it." >&2
+            exit 1
+          fi
+          # Create never updates an existing release; on failure, retain any
+          # partial draft for inspection instead of overwriting or deleting it.
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
+            --title "Housekeeparr $TAG" --notes-file request/release-notes.md \
+            --draft --prerelease --latest=false dist/*.tar.gz dist/*.tar.gz.sha256
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish,assets \
+            | jq -e --arg commit "$COMMIT" '.isDraft and .isPrerelease and .targetCommitish == $commit and (.assets | length == 4)'
+          mkdir downloaded
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded
+          diff -r dist downloaded
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,targetCommitish,assets \
+            | jq -e --arg commit "$COMMIT" 'select((.isDraft | not) and .isPrerelease and .targetCommitish == $commit and (.assets | length == 4))'
+          actual=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG" | cut -f1)
+          [[ $actual == "$COMMIT" ]]

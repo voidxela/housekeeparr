@@ -3,6 +3,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      retain_packages:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -20,22 +31,23 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.sha }}
       - name: Verify and install pinned Go
         env:
           ARCH: ${{ matrix.arch }}
           SHA256: ${{ matrix.checksum }}
         run: |
           set -euo pipefail
-          mkdir -p diagnostics
+          mkdir -p "$RUNNER_TEMP/diagnostics"
           (
             curl -fsSL --retry 3 "https://go.dev/dl/go1.27.4.linux-${ARCH}.tar.gz" -o "$RUNNER_TEMP/go.tar.gz"
             printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/go.tar.gz" | sha256sum -c
             tar -xzf "$RUNNER_TEMP/go.tar.gz" -C "$RUNNER_TEMP"
             printf '%s\n' "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
-          ) 2>&1 | tee diagnostics/toolchain.log
+          ) 2>&1 | tee "$RUNNER_TEMP/diagnostics/toolchain.log"
       - name: Build, vet, format and test
         env:
           GOTOOLCHAIN: local
@@ -48,22 +60,50 @@ jobs:
             go build -mod=readonly ./...
             go vet -mod=readonly ./...
             go test -mod=readonly -count=1 ./...
-          ) 2>&1 | tee diagnostics/quality.log
+          ) 2>&1 | tee "$RUNNER_TEMP/diagnostics/quality.log"
       - name: Race tests on amd64
         if: matrix.arch == 'amd64'
         run: |
           set -euo pipefail
-          go test -mod=readonly -race -count=1 ./... 2>&1 | tee diagnostics/race.log
+          go test -mod=readonly -race -count=1 ./... 2>&1 | tee "$RUNNER_TEMP/diagnostics/race.log"
       - name: Native static build, smoke test and checksums
+        env:
+          VERSION: ${{ inputs.version || 'v0.1.0-alpha.1' }}
         run: |
           set -euo pipefail
-          scripts/verify-alpha.sh v0.1.0-alpha.1 2>&1 | tee diagnostics/package.log
-          cat dist/*.sha256 | tee diagnostics/checksums.txt
-      - name: Retain verification diagnostics (not release binaries)
+          scripts/verify-alpha.sh "$VERSION" 2>&1 | tee "$RUNNER_TEMP/diagnostics/package.log"
+          cat dist/*.sha256 | tee "$RUNNER_TEMP/diagnostics/checksums.txt"
+      - name: Verify source identity of release package
+        if: inputs.retain_packages == true
+        env:
+          EXPECTED_REF: ${{ inputs.ref }}
+          VERSION: ${{ inputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_REF"
+          name="housekeeparr-${VERSION}-linux-${ARCH}.tar.gz"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          tar -xzf "dist/$name" -C "$work" housekeeparr
+          go version -m "$work/housekeeparr" | tee "$RUNNER_TEMP/diagnostics/provenance.txt"
+          grep -F "vcs.revision=$EXPECTED_REF" "$RUNNER_TEMP/diagnostics/provenance.txt"
+          grep -F "vcs.modified=false" "$RUNNER_TEMP/diagnostics/provenance.txt"
+      - name: Retain only qualified packages for release
+        if: inputs.retain_packages == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: alpha-release-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+          retention-days: 14
+          if-no-files-found: error
+      - name: Retain verification diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: alpha-diagnostics-${{ matrix.arch }}
-          path: diagnostics/
+          path: ${{ runner.temp }}/diagnostics/
           retention-days: 14
           if-no-files-found: warn
